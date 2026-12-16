@@ -95,6 +95,7 @@ local function Leave()
 end
 
 local function Enter(veh)
+    HudModel.ArmBoot()
     local key = V.Key(veh)
     if not key then return end
     local cls = V.ClassOf(key)

@@ -574,12 +574,12 @@ if PROFILE == "full" then
     local Model = package.loaded["modules/hudmodel"]
     for _, w in ipairs(inkRoot.children) do
         if w.name == "ncg_fValue" and w.visible then
-            check(w.text == "100%", "full tank shows 100%: " .. w.text)
+            check(w.text == "100", "full tank shows 100: " .. w.text)
         end
     end
     local edgeOk, seen = true, false
     for _, w in ipairs(inkRoot.children) do
-        if w.name == "ncg_fValue" and w.visible then
+        if w.name == "ncg_fValueU" and w.visible then
             seen = true
             local right = w.x + #w.text * w.size * 0.5
             local panelRight = 1920 - Model.ANCHORS[4].x * 1080 / 1080 - 8

@@ -23,7 +23,7 @@ function Hud.Draw(frame)
     local k = frame.scale
     -- The window spans the panel plus the prompt and toast above it.
     local top = 110
-    local w, h = 300 * k, (110 + 100) * k
+    local w, h = 300 * k, (110 + 125) * k        -- room below the panel for the odometer line
     ImGui.SetNextWindowPos(frame.x - 8 * k, frame.y - top * k, ImGuiCond.Always)
     ImGui.SetNextWindowSize(w, h, ImGuiCond.Always)
     if ImGui.Begin("##NightCityGarageHud", true, Flags()) then

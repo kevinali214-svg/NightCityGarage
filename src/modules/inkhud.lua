@@ -30,7 +30,8 @@ local function Root()
 end
 
 local function Color(c)
-    return HDRColor.new({ Red = c[1], Green = c[2], Blue = c[3], Alpha = 1.0 })
+    local v = c.hdr or c                -- the game's HDR HUD colours where the theme has them
+    return HDRColor.new({ Red = v[1], Green = v[2], Blue = v[3], Alpha = 1.0 })
 end
 
 local function Make(id, kind)

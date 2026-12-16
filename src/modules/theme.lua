@@ -35,7 +35,17 @@ Theme.hud = {
     text = hex("E9F1F3"),
     dim = hex("FF5D4D", 0.55),
     backing = hex("000000"),    -- faint gradient behind the gauges (alpha from settings, at most 0.35)
+    hot = hex("F4FFFF"),        -- the leading segment of a gauge and the "drain" trail
 }
+
+-- On the game's HUD layer colours may go above 1: the game's own HUD uses such values
+-- (base\gameplay\gui\common\main_colors.inkstyle) and its bloom makes them glow. The native renderer
+-- uses `hdr` where set; ImGui uses the plain 0..1 values.
+Theme.hud.red.hdr = { 1.1761, 0.3809, 0.3476 }      -- MainColors.Red
+Theme.hud.cyan.hdr = { 0.3686, 1.15, 1.2 }          -- between MainColors.Blue and ActiveBlue
+Theme.hud.amber.hdr = { 1.1192, 0.8441, 0.2565 }    -- MainColors.Yellow
+Theme.hud.danger.hdr = { 1.5698, 0.2437, 0.2049 }   -- MainColors.CombatRed
+Theme.hud.hot.hdr = { 1.3, 1.45, 1.45 }
 
 function Theme.U32(c, alpha)
     return ImGui.GetColorU32(c[1], c[2], c[3], (c[4] or 1) * (alpha or 1))

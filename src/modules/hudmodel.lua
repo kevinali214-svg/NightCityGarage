@@ -35,6 +35,9 @@ Model.PANEL_W, Model.PANEL_H = PANEL_W, PANEL_H
 
 local st = {
     alpha = 0, slide = 0, shownFuel = nil, shownCond = nil, time = 0,
+    trailFuel = nil, trailCond = nil,  -- lag behind the gauges after a drop: the white "drain"
+    boot = 1,                       -- seconds since the panel started to appear (boot flicker)
+    bootArmed = true,               -- set by Reset / ArmBoot: the next appear flickers
     toast = nil,                    -- { title, sub, color, t }
     flash = 0,                      -- 1 right after an important change, fading to 0
     lastLow = false, lastEmpty = false, lastRepair = false,
@@ -51,13 +54,14 @@ end
 
 function Model.Reset()
     st.alpha, st.slide, st.shownFuel, st.shownCond, st.toast, st.flash = 0, 0, nil, nil, nil, 0
+    st.trailFuel, st.trailCond, st.boot, st.bootArmed = nil, nil, 1, true
     st.lastLow, st.lastEmpty, st.lastRepair, st.promptAlpha = false, false, false, 0
 end
 
 -- Example values for the preview while the settings window is open and you are not driving.
 function Model.Sample()
     return {
-        fuelPct = 34, condition = 62, perf = 0.85, rangeKm = 212, tank = 50, fuelLitres = 17,
+        fuelPct = 34, condition = 62, perf = 0.85, rangeKm = 212, tank = 50, fuelLitres = 17, km = 1834.6,
         fuelOn = Config.data.fuel, wearOn = Config.data.wear, preview = true,
         atStation = true, fuelNeed = 33, fuelCost = 132, repairNeed = 38, repairCost = 950,
     }
@@ -134,25 +138,55 @@ local function Icon(id, x, y, w, h, icon, color, alpha)
 end
 
 ---Segmented bar; `ramp` makes the segments grow taller to the right (a slanted gauge).
-local function Bar(id, x, y, w, h, ramp, value, color, alpha, pulse)
+---The last lit segment burns brighter, and segments between `value` and `trail` (a recent drop)
+---show in white and fade out as the trail catches up.
+local function Bar(id, x, y, w, h, ramp, value, trail, color, alpha, pulse)
     local gap = 2
     local segW = (w - gap * (SEGMENTS - 1)) / SEGMENTS
     local filled = value / 100 * SEGMENTS
+    local drained = math.max(filled, (trail or value) / 100 * SEGMENTS)
+    local tip = math.ceil(filled - 0.001)
+    local unlit, unlitA = H.red, 0.16
     for i = 1, SEGMENTS do
         local sh = h
         if ramp then sh = h * (0.3 + 0.7 * (i - 1) / (SEGMENTS - 1)) end
         local sx = x + (i - 1) * (segW + gap)
+        local sy = y + h - sh
         local f = math.max(0, math.min(1, filled - (i - 1)))
+        local lit, litA = color, alpha * pulse
+        if i == tip and value > 0.5 and color == H.cyan then lit = H.hot end   -- warnings stay solid
         if f >= 0.999 then
-            Rect(id .. i, sx, y + h - sh, segW, sh, color, alpha * pulse)
+            Rect(id .. i, sx, sy, segW, sh, lit, litA)
         elseif f > 0 then
             -- the partly filled segment: lit part plus the unlit rest
-            Rect(id .. i, sx, y + h - sh, segW * f, sh, color, alpha * pulse)
-            Rect(id .. i .. "r", sx + segW * f, y + h - sh, segW * (1 - f), sh, H.red, alpha * 0.18)
+            Rect(id .. i, sx, sy, segW * f, sh, lit, litA)
+            Rect(id .. i .. "r", sx + segW * f, sy, segW * (1 - f), sh, unlit, alpha * unlitA)
+        elseif i <= math.ceil(drained - 0.001) then
+            local k = math.min(1, (drained - filled) / 2)        -- fades as the trail closes in
+            Rect(id .. i, sx, sy, segW, sh, H.hot, alpha * (unlitA + 0.5 * k))
         else
-            Rect(id .. i, sx, y + h - sh, segW, sh, H.red, alpha * 0.18)
+            Rect(id .. i, sx, sy, segW, sh, unlit, alpha * unlitA)
         end
     end
+end
+
+---Scale ticks under a gauge at each quarter, plus a red mark at the warning level.
+local function Ticks(id, x, y, w, warnPct, alpha)
+    for q = 0, 4 do
+        local tx = x + w * q / 4 - 0.75
+        Rect(id .. q, tx, y, 1.5, (q == 0 or q == 4) and 5 or 3, H.red, alpha * 0.55)
+    end
+    if warnPct then
+        Rect(id .. "w", x + w * warnPct / 100 - 0.75, y - 1, 1.5, 6, H.danger, alpha * 0.9)
+    end
+end
+
+---A big number with a small unit after it, right-aligned at x (the game's readout style).
+local function Value(id, x, y, number, unit, size, color, alpha)
+    local unitSize = math.floor(size * 0.55 + 0.5)
+    local unitW = unitSize * 0.78 * #unit     -- generous: the ImGui fallback's font is wider than Rajdhani
+    Text(id .. "U", x, y + size - unitSize * 1.18, unit, unitSize, color, alpha * 0.85, "Semi-Bold", "right")
+    Text(id, x - unitW - 1, y, number, size, color, alpha, "Semi-Bold", "right")
 end
 
 ---Thin frame: top rule with a cut corner, a bracket at the bottom right.
@@ -164,6 +198,7 @@ local function Frame(a)
     Rect("frBrH", W - 14, PANEL_H - 1.5, 14, 1.5, H.red, a * 0.8)
     Rect("frBrV", W - 1.5, PANEL_H - 14, 1.5, 14, H.red, a * 0.8)
     Rect("frTick", W - 40, 0, 26, 1.5, H.cyan, a * 0.6)
+    Rect("frDot", W - 46, 0, 3, 1.5, H.cyan, a * 0.6)
 end
 
 ---Faint shade behind the panel: strips fading from right (next to the speedometer) to left.
@@ -217,8 +252,12 @@ local function Toast(a, dt)
     local ta = a * k
     Rect("tLine", dx, y, 46, 2, t.color, ta)
     Rect("tLine2", dx + 50, y, PANEL_W - 50, 1, H.red, ta * 0.5)
-    Text("tTitle", dx, y + 5, Spaced(t.title), 20, t.color, ta, "Semi-Bold")
-    if t.sub ~= "" then Text("tSub", dx, y + 30, t.sub, 14, H.text, ta * 0.85, "Medium") end
+    Rect("tBlock", dx, y + 9, 4, 14, t.color, ta)
+    Text("tTitle", dx + 10, y + 5, Spaced(t.title), 20, t.color, ta, "Semi-Bold")
+    if t.sub ~= "" then Text("tSub", dx + 10, y + 30, t.sub, 14, H.text, ta * 0.85, "Medium") end
+    -- how long the message stays: a thin line that runs down
+    local left = math.max(0, 1 - t.t / TOAST_SECONDS)
+    Rect("tTimer", dx + 10, y + 50, (PANEL_W - 10) * left, 1, t.color, ta * 0.5)
 end
 
 ---Builds this frame's HUD.
@@ -231,12 +270,17 @@ function Model.Build(s, show, dt, sw, sh, key)
     local animate = Config.data.hudAnimate
     st.time = st.time + dt
     local target = (show and s) and 1 or 0
+    -- the boot flicker plays when the HUD first comes up for a car, not after every menu
+    if target == 1 and st.alpha <= 0.001 and st.bootArmed then st.boot, st.bootArmed = 0, false end
     st.alpha = animate and Anim.Step(st.alpha, target, dt, FADE) or target
+    st.boot = st.boot + dt
     if s then st.last = s end
     s = s or st.last
     local a = st.alpha
     if a <= 0.001 or not s then
-        if target == 0 then st.shownFuel, st.shownCond, st.toast = nil, nil, nil end   -- a hidden toast is dropped
+        if target == 0 then   -- a hidden toast is dropped; the next car starts without a drain trail
+            st.shownFuel, st.shownCond, st.toast, st.trailFuel, st.trailCond = nil, nil, nil, nil, nil
+        end
         return { alpha = 0, count = 0, prims = prims }
     end
 
@@ -259,6 +303,13 @@ function Model.Build(s, show, dt, sw, sh, key)
     local ease = animate and 0.35 or 0
     st.shownFuel = Anim.Ease(st.shownFuel, s.fuelPct or 0, dt, ease)
     st.shownCond = Anim.Ease(st.shownCond, s.condition or 0, dt, ease)
+    -- The trail holds a moment after a drop, then drains down; it never sits below the gauge.
+    local function Trail(trail, shown)
+        if not animate or trail == nil or trail < shown then return shown end
+        return Anim.Ease(trail, shown, dt, 0.9)
+    end
+    st.trailFuel = Trail(st.trailFuel, st.shownFuel)
+    st.trailCond = Trail(st.trailCond, st.shownCond)
 
     local scale = (sh / 1080) * Config.data.hudScale
     local corner = Config.data.hudCorner
@@ -275,6 +326,12 @@ function Model.Build(s, show, dt, sw, sh, key)
 
     -- Everything is built at full strength; the panel's fade is applied to all of it at the end.
     local panelAlpha = a
+    -- Boot flicker as the panel comes up, like the game's HUD widgets (fixed pattern, ~0.25 s).
+    if animate and st.boot < 0.26 then
+        local b = st.boot
+        local k = (b < 0.05 and 0.35) or (b < 0.09 and 0.9) or (b < 0.13 and 0.2) or (b < 0.2 and 0.75) or 1
+        panelAlpha = panelAlpha * k
+    end
     a = 1
     Backing(a)
     Frame(a)
@@ -295,22 +352,28 @@ function Model.Build(s, show, dt, sw, sh, key)
         elseif s.fuelPct <= 0 then
             Text("fRange", 32, 23, "EMPTY", 13, H.danger, a * pulseLow, "Semi-Bold")
         end
-        Text("fValue", PANEL_W - 8, 2, ("%d%%"):format(math.floor(st.shownFuel + 0.5)), 28, c, math.min(1, a * pulseLow * flash), "Semi-Bold", "right")
-        Bar("fSeg", 8, 40, PANEL_W - 16, 16, true, st.shownFuel, c, a, pulseLow)
+        Value("fValue", PANEL_W - 8, 2, tostring(math.floor(st.shownFuel + 0.5)), "%", 28, c, math.min(1, a * pulseLow * flash))
+        Bar("fSeg", 8, 40, PANEL_W - 16, 16, true, st.shownFuel, st.trailFuel, c, a, pulseLow)
+        Ticks("fTick", 8, 58, PANEL_W - 16, Config.data.fuelLowWarn, a)
     end
 
     -- Condition
     if s.wearOn then
         local c = CondColor(s.condition)
-        local y0 = s.fuelOn and 66 or 8
+        local y0 = s.fuelOn and 68 or 8
         Icon("cIcon", 8, y0, 15, 15, "repair", c, a)
         Text("cLabel", 28, y0, Spaced("COND"), 12, H.red, a, "Semi-Bold")
         if s.condition <= REPAIR_AT then
             Rect("cTagL", 84, y0 + 1, 1.5, 14, H.amber, a * flash)
             Text("cTag", 90, y0, Spaced("NEEDS REPAIR"), 11, H.amber, math.min(1, a * flash), "Semi-Bold")
         end
-        Text("cValue", PANEL_W - 8, y0 - 2, ("%d%%"):format(math.floor(st.shownCond + 0.5)), 17, c, a, "Semi-Bold", "right")
-        Bar("cSeg", 8, y0 + 20, PANEL_W - 16, 4, false, st.shownCond, c, a, 1)
+        Value("cValue", PANEL_W - 8, y0 - 2, tostring(math.floor(st.shownCond + 0.5)), "%", 17, c, a)
+        Bar("cSeg", 8, y0 + 20, PANEL_W - 16, 4, false, st.shownCond, st.trailCond, c, a, 1)
+    end
+
+    -- Odometer in small print under the bracket, like the game's HUD fluff text.
+    if s.km then
+        Text("odo", PANEL_W - 18, PANEL_H + 3, ("ODO %07.1f KM"):format(s.km % 1000000), 10, H.red, a * 0.55, "Medium", "right")
     end
 
     -- Station prompt and toasts sit above the panel.
@@ -332,6 +395,11 @@ end
 ---The low-fuel warning was already given another way (the game's message while the HUD was hidden).
 function Model.MarkLowWarned()
     st.lastLow = true
+end
+
+---The next time the HUD appears it plays the boot flicker (called when the player takes a driver's seat).
+function Model.ArmBoot()
+    st.bootArmed = true
 end
 
 function Model.State() return st end
