@@ -37,7 +37,7 @@ few quest facts named `vo_...`, which the game ignores without the mod.
 - Fast driving and hard acceleration use more fuel. So does sitting in the driver's seat with the
   engine idling.
 - When the tank runs dry the engine dies and stays off until you refuel.
-- A warning appears when fuel runs low, at 15% by default.
+- A warning appears when fuel runs low, at 10% by default.
 - **Refuelling at gas stations:**
   - The game has no list of gas stations that a mod can read, so the mod finds them by their pumps.
     Drive slowly past the pumps and the spot is remembered as a station ("Gas station found").
@@ -99,7 +99,7 @@ few quest facts named `vo_...`, which the game ignores without the mod.
   at the "new vehicle" fuel level and is not saved.
 - Found and saved stations are kept in `stations.json`.
 
-## Known limits (v0.1)
+## Known limits
 - **Gas stations must be discovered.** Pump detection depends on how the game names the pump
   objects. If no station is ever found, use **Stations > Troubleshooting > Scan** next to a pump and
   report what it lists. Saving spots by hand always works.

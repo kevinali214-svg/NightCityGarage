@@ -33,7 +33,17 @@ if ($bad) { Write-Host "Refusing to package: $($bad.FullName -join ', ')" -Foreg
 
 $zip = Join-Path $dist "NightCityGarage-$version.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
-Compress-Archive -Path (Join-Path $stage "bin") -DestinationPath $zip
+# Entries use forward slashes as the zip format requires; Compress-Archive writes backslashes on
+# Windows PowerShell 5.1, which some mod managers and Linux extractors mishandle.
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+$stageFull = (Resolve-Path $stage).Path.TrimEnd('\') + '\'
+$archive = [System.IO.Compression.ZipFile]::Open($zip, 'Create')
+try {
+    Get-ChildItem $stage -Recurse -File | Sort-Object FullName | ForEach-Object {
+        $entry = $_.FullName.Substring($stageFull.Length).Replace('\', '/')
+        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $_.FullName, $entry, 'Optimal')
+    }
+} finally { $archive.Dispose() }
 Remove-Item -Recurse -Force $stage
 Write-Host "Packaged $zip ($([math]::Round((Get-Item $zip).Length / 1KB)) KB)" -ForegroundColor Green
 exit 0
