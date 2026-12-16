@@ -1,0 +1,9 @@
+*.log
+config.json
+config.*.json
+vehicles.json
+vehicles.*.json
+.vscode/
+.idea/
+dist/
+stations.json
