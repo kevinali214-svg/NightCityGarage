@@ -1,62 +1,49 @@
--- Vehicle Overhaul :: HUD readout
--- A small borderless ImGui window with fuel and condition bars. CET draws onDraw also while its
--- overlay is closed, so this shows during normal play. Nothing here touches the game.
+-- Night City Garage :: HUD fallback (ImGui)
+-- Draws the same shapes as the native HUD (hudmodel.lua) with ImGui, for when the game's HUD layer
+-- cannot be used (Codeware missing or broken). A see-through, click-through window covers the panel.
 
 local ImGui = require("modules/gui")
-local Config = require("modules/config")
+local Theme = require("modules/theme")
 
 local Hud = {}
 
-local FLAGS = nil   -- built on first draw (ImGuiWindowFlags only exists inside the game)
-
+local FLAGS = nil
 local function Flags()
     if FLAGS then return FLAGS end
     local f = ImGuiWindowFlags
-    FLAGS = f.NoDecoration + f.NoInputs + f.NoNav + f.NoMove + f.NoSavedSettings + f.AlwaysAutoResize + f.NoFocusOnAppearing
+    FLAGS = f.NoDecoration + f.NoInputs + f.NoNav + f.NoMove + f.NoSavedSettings + f.NoBackground + f.NoFocusOnAppearing
     return FLAGS
 end
 
-local function BarColor(pct, warnAt)
-    if pct <= warnAt then return 1.0, 0.25, 0.2 end
-    if pct <= warnAt * 2 then return 1.0, 0.75, 0.2 end
-    return 0.3, 0.9, 0.55
-end
+local BASE_FONT = 18      -- ImGui's font height the text sizes are scaled from
 
-local function Bar(label, pct, warnAt, width)
-    local r, g, b = BarColor(pct, warnAt)
-    ImGui.Text(label)
-    ImGui.SameLine()
-    ImGui.PushStyleColor(ImGuiCol.PlotHistogram, r, g, b, 1.0)
-    ImGui.ProgressBar(math.max(0, math.min(1, pct / 100)), width, 0, ("%d%%"):format(math.floor(pct + 0.5)))
-    ImGui.PopStyleColor(1)
-end
-
----@param s table|nil  status from the main module (nil = not driving: nothing is drawn)
-function Hud.Draw(s)
-    if not s or not Config.data.hud or not Config.data.enabled then return end
-    if not (Config.data.fuel or Config.data.wear) then return end
-
-    local sw, sh = GetDisplayResolution()
-    local scale = Config.data.hudScale
-    local corner = Config.data.hudCorner
-    local margin = 24
-    local px = (corner == 2 or corner == 4) and (sw - margin) or margin
-    local py = (corner == 3 or corner == 4) and (sh * 0.72) or (sh * 0.12)
-    local ax = (corner == 2 or corner == 4) and 1 or 0
-    local ay = (corner == 3 or corner == 4) and 1 or 0
-    ImGui.SetNextWindowPos(px, py, ImGuiCond.Always, ax, ay)
-    ImGui.SetNextWindowBgAlpha(Config.data.hudOpacity)
-
-    if ImGui.Begin("##VehicleOverhaulHud", true, Flags()) then
-        ImGui.SetWindowFontScale(scale)
-        local width = 120 * scale
-        if Config.data.fuel then
-            Bar("FUEL", s.fuelPct, Config.data.fuelLowWarn, width)
+---@param frame table  from HudModel.Build
+function Hud.Draw(frame)
+    if not frame or frame.alpha <= 0.001 or frame.count == 0 then return end
+    local k = frame.scale
+    -- The window spans the panel plus the prompt and toast above it.
+    local top = 110
+    local w, h = 300 * k, (110 + 100) * k
+    ImGui.SetNextWindowPos(frame.x - 8 * k, frame.y - top * k, ImGuiCond.Always)
+    ImGui.SetNextWindowSize(w, h, ImGuiCond.Always)
+    if ImGui.Begin("##NightCityGarageHud", true, Flags()) then
+        local dl = ImGui.GetWindowDrawList()
+        for i = 1, frame.count do
+            local p = frame.prims[i]
+            local x, y = frame.x + p.x * k, frame.y + p.y * k
+            if p.kind == "rect" or p.kind == "icon" then
+                ImGui.ImDrawListAddRectFilled(dl, x, y, x + p.w * k, y + p.h * k, Theme.U32(p.color, p.alpha))
+            elseif p.kind == "text" then
+                local fs = p.size / BASE_FONT * k
+                ImGui.SetWindowFontScale(fs)
+                local tw = ImGui.CalcTextSize(p.text)
+                if type(tw) ~= "number" then tw = #p.text * p.size * 0.5 * k end
+                if p.align == "right" then x = x - tw elseif p.align == "center" then x = x - tw / 2 end
+                ImGui.SetCursorScreenPos(x, y)
+                Theme.Text({ p.color[1], p.color[2], p.color[3], p.alpha }, p.text)
+            end
         end
-        if Config.data.wear then
-            Bar("COND", s.condition, 20, width)
-        end
-        if s.station then ImGui.TextColored(0.4, 1.0, 0.6, 1.0, s.station .. ": refuel / repair key") end
+        ImGui.SetWindowFontScale(1)
     end
     ImGui.End()
 end

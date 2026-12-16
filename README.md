@@ -1,4 +1,4 @@
-# Vehicle Overhaul (v0.1.0)
+# Night City Garage (v0.2.0)
 
 A Cyber Engine Tweaks mod for Cyberpunk 2077 that adds fuel, wear and per-class handling to the
 vehicles you drive. It is a standalone mod. It does not need Night City Menu.
@@ -6,17 +6,27 @@ vehicles you drive. It is a standalone mod. It does not need Night City Menu.
 ## Requirements
 - Cyberpunk 2077 (tested against patch 2.x)
 - [Cyber Engine Tweaks](https://www.nexusmods.com/cyberpunk2077/mods/107) 1.38 or newer
+- [Codeware](https://www.nexusmods.com/cyberpunk2077/mods/7780) (recommended). The dashboard HUD is
+  drawn with the game's own UI widgets through Codeware. Without it, a simpler HUD is drawn by CET
+  instead.
 
 ## Install
 1. Install Cyber Engine Tweaks.
 2. Unpack the zip into the game folder (the one with `bin` and `r6` in it). The mod's files land in
-   `bin\x64\plugins\cyber_engine_tweaks\mods\VehicleOverhaul\`.
+   `bin\x64\plugins\cyber_engine_tweaks\mods\NightCityGarage\`.
    A mod manager (Vortex, MO2) does the same.
-3. Start the game and open the CET overlay (`~` by default). The **Vehicle Overhaul** window is there.
+3. Start the game and open the CET overlay (`~` by default). The **Night City Garage** window is there.
 4. In CET's **Bindings** tab, bind **Refuel / repair** to a key. You can also bind **Show / hide the
    fuel HUD**.
 
-To uninstall, delete the `VehicleOverhaul` folder. Your saves are not harmed. The mod only writes a
+**Upgrading from a test build called "Vehicle Overhaul":** the mod folder is now `NightCityGarage`
+instead of `VehicleOverhaul`. Copy `config.json`, `vehicles.json` and `stations.json` from the old
+folder into the new one if you want to keep your settings, fuel levels and found stations. Then
+delete the old `VehicleOverhaul` folder so that only one copy loads. Fuel and condition are also
+stored in your saves, so they come back either way. The hotkeys must be bound again in CET's
+Bindings tab, because CET keeps bindings per mod folder.
+
+To uninstall, delete the `NightCityGarage` folder. Your saves are not harmed. The mod only writes a
 few quest facts named `vo_...`, which the game ignores without the mod.
 
 ## Features
@@ -50,11 +60,33 @@ few quest facts named `vo_...`, which the game ignores without the mod.
   appears. **Summon your car again (or get a new one) to feel a change.**
 - Turning the mod off puts every original value back.
 
-### HUD and settings
-- A small fuel / condition readout appears while you drive, also when the overlay is closed. It
-  hides in menus and on the pause screen. You choose its corner, size and opacity.
-- The settings window has a checkbox or slider for every number the mod uses. Settings are saved
-  to `config.json` in the mod folder.
+### Dashboard HUD
+- Fuel and condition gauges appear beside the game's speedometer while you are in the driver's
+  seat. They are drawn in the game's own HUD style: Rajdhani font, HUD red labels, segmented bars,
+  cyan when fine, amber when getting low, red when critical.
+- **Fuel:** a slanted segmented gauge with a pump icon, the percentage and the estimated range in
+  km. It turns amber under 25%. Below the low-fuel level (10% by default) it turns red and pulses,
+  and a one-time **LOW FUEL** message appears.
+- **Condition:** a slimmer gauge with an engine icon. A **NEEDS REPAIR** tag shows under 50%.
+- **At a gas station:** a game-style prompt with the key and the price, e.g.
+  `[F]  REFUEL & REPAIR  €$ 1082`. CET doesn't tell mods which key you bound, so choose the key to
+  show under HUD > "Key shown in the prompt".
+- Refuelling, repairs, an empty tank, a stalled engine and newly found stations each get a short
+  game-style message.
+- The gauges fade and slide in and out, and their values ease to new levels. Turn this off under
+  HUD > Animations.
+- **Hidden automatically** in menus, inventory, the map, the pause screen, photo mode, scenes,
+  braindances, tutorial pop-ups and loading screens.
+- You can move the gauges (anchor corner plus left/right and up/down offsets) and change their size
+  and the faint shade behind them. They scale with your resolution and sit correctly on 16:9 and
+  21:9 screens.
+
+### Settings window
+- It opens with the CET overlay and is styled like Night City Menu.
+- Every number the mod uses has a control, and every control has a tooltip.
+- Each section has its own reset button.
+- While the window is open, the HUD shows a live preview, even on foot.
+- Settings are saved to `config.json` in the mod folder.
 
 ### Saving
 - Fuel, condition and odometer are stored in two places:
@@ -86,12 +118,16 @@ src/modules/state.lua   per-vehicle fuel / condition / km: vehicles.json + quest
 src/modules/vehicle.lua every call into the game (protected; the only module that touches the game)
 src/modules/handling.lua TweakDB multipliers per class, with full restore
 src/modules/stations.lua pump detection, saved stations, nearest-station lookup
-src/modules/hud.lua     the in-game readout
+src/modules/hudmodel.lua dashboard HUD layout, animation and toasts (a list of shapes; no game calls)
+src/modules/inkhud.lua  draws those shapes as the game's own ink widgets on the HUD layer (Codeware)
+src/modules/hud.lua     ImGui fallback for the same shapes when ink cannot be used
+src/modules/anim.lua    easing helpers
+src/modules/theme.lua   settings-window theme (from Night City Menu) and the HUD colours
 src/modules/settings.lua the CET settings window
 src/modules/gui.lua     guarded ImGui: closes whatever a failed draw left open
 tools/test.ps1          LuaJIT compile + mock CET runs (full, bare, 5x chaos)
 tools/deploy.ps1        test, then copy into the game (then "Reload All Mods" in CET)
-tools/package.ps1       test, then build dist/VehicleOverhaul-<version>.zip
+tools/package.ps1       test, then build dist/NightCityGarage-<version>.zip
 ```
 
 ```powershell

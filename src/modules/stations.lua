@@ -1,4 +1,4 @@
--- Vehicle Overhaul :: gas stations
+-- Night City Garage :: gas stations
 -- The game has no list of gas stations a script can read (no map pins, no coordinates in its data).
 -- So stations are found the way a driver finds them: by the pumps. While you drive, objects within
 -- SCAN_RADIUS are checked every few seconds; a fuel pump makes that spot a known station, saved in

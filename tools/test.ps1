@@ -1,4 +1,4 @@
-# Vehicle Overhaul - test
+# Night City Garage - test
 # 1. compiles every Lua file in src\ with LuaJIT (the engine CET uses)
 # 2. copies src\ to a temp folder and runs it in a mock CET (tools\mockcet.lua), once per profile:
 #    full (every scenario checked), bare (missing game functions), chaos x5 (15% of game calls fail).

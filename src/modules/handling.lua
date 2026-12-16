@@ -1,4 +1,4 @@
--- Vehicle Overhaul :: handling
+-- Night City Garage :: handling
 -- Per-class multipliers written into the vehicles' TweakDB records:
 --   power   engine record   .engineMaxTorque
 --   brakes  drive model     .brakingFrictionFactor

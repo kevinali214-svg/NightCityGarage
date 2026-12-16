@@ -1,4 +1,4 @@
--- Vehicle Overhaul :: game API
+-- Night City Garage :: game API
 -- The only module that talks to the game's vehicles, money and messages. Every call is protected:
 -- a missing function on some patch turns into "no data", never into an error in the main loop.
 -- Vehicles are held by EntityID and looked up again when needed, never kept as handles.
@@ -73,6 +73,35 @@ end
 function V.Find(entityId)
     if entityId == nil then return nil end
     return Try(function() return Game.FindEntityByID(entityId) end)
+end
+
+---True whenever the game's own HUD is not on screen: menus, inventory, map, pause, photo mode,
+---scenes / cinematics, braindance, tutorial pop-ups and loading. Asked at most ten times a second.
+local hiddenAge, hiddenValue = math.huge, false
+---@param dt number  seconds since the last call (the answer is reused for a tenth of a second)
+function V.HudHidden(dt)
+    hiddenAge = hiddenAge + (dt or 0)
+    if hiddenAge < 0.1 then return hiddenValue end
+    hiddenAge = 0
+    hiddenValue = V.InMenu()
+        or Try(function() return Game.GetPhotoModeSystem():IsPhotoModeActive() end) == true
+        or Try(function()
+            local d = GetAllBlackboardDefs()
+            return Game.GetBlackboardSystem():Get(d.PhotoMode):GetBool(d.PhotoMode.IsActive)
+        end) == true
+        or Try(function()
+            local d = GetAllBlackboardDefs()
+            return Game.GetBlackboardSystem():Get(d.Braindance):GetBool(d.Braindance.IsActive)
+        end) == true
+        or Try(function()
+            local d = GetAllBlackboardDefs()
+            local bb = Game.GetBlackboardSystem():GetLocalInstanced(Game.GetPlayer():GetEntityID(), d.PlayerStateMachine)
+            local tier = bb:GetInt(d.PlayerStateMachine.SceneTier)
+            return type(tier) == "number" and tier >= 4        -- tiers 4-5: cinematics (3 can be a quest drive)
+        end) == true
+        or Try(function() return Game.GetTimeSystem():IsTimeDilationActive("UI_TutorialPopup") end) == true
+        or Try(function() return Game.GetSystemRequestsHandler():IsPreGame() end) == true
+    return hiddenValue
 end
 
 ---True while a menu, the map, photo mode or the pause screen is up.

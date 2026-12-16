@@ -1,7 +1,7 @@
-# Vehicle Overhaul - package a release
-# Runs the tests, then builds dist\VehicleOverhaul-<version>.zip laid out for mod managers and manual
+# Night City Garage - package a release
+# Runs the tests, then builds dist\NightCityGarage-<version>.zip laid out for mod managers and manual
 # installs: unpack into the game folder and the files land in
-#   bin\x64\plugins\cyber_engine_tweaks\mods\VehicleOverhaul\
+#   bin\x64\plugins\cyber_engine_tweaks\mods\NightCityGarage\
 # The zip never contains a config, saved vehicle state or logs.
 param([switch]$SkipTests)
 
@@ -21,7 +21,7 @@ $version = $Matches[1]
 $dist = Join-Path $root "dist"
 $stage = Join-Path $dist "stage"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
-$mod = Join-Path $stage "bin\x64\plugins\cyber_engine_tweaks\mods\VehicleOverhaul"
+$mod = Join-Path $stage "bin\x64\plugins\cyber_engine_tweaks\mods\NightCityGarage"
 New-Item -ItemType Directory -Force $mod | Out-Null
 robocopy $src $mod /E /XF config*.json vehicles*.json stations*.json *.log /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { Write-Host "Copy failed (robocopy $LASTEXITCODE)" -ForegroundColor Red; exit 1 }
@@ -31,7 +31,7 @@ Copy-Item (Join-Path $root "README.md") (Join-Path $mod "README.md")
 $bad = Get-ChildItem $stage -Recurse -File | Where-Object { $_.Name -match '^(config|vehicles|stations)(\..*)?\.json$' -or $_.Extension -eq ".log" }
 if ($bad) { Write-Host "Refusing to package: $($bad.FullName -join ', ')" -ForegroundColor Red; exit 1 }
 
-$zip = Join-Path $dist "VehicleOverhaul-$version.zip"
+$zip = Join-Path $dist "NightCityGarage-$version.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path (Join-Path $stage "bin") -DestinationPath $zip
 Remove-Item -Recurse -Force $stage

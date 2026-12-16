@@ -1,4 +1,4 @@
--- Vehicle Overhaul - mock CET
+-- Night City Garage - mock CET
 -- Loads the mod from the current folder the way CET does and drives it through scripted scenarios with
 -- a fake game: a player, a car, money, quest facts, TweakDB flats, nearby objects and ImGui.
 -- Run by tools\test.ps1 from a staging copy of src\. Exit code 0 = pass.
@@ -256,7 +256,58 @@ TweakDB = {
         }
     end,
 }
+-- ink: the game's UI widgets as Codeware exposes them --------------------------------------------------
+local inkRoot = { children = {} }
+function inkRoot:RemoveChild(w)
+    for i, c in ipairs(self.children) do if c == w then table.remove(self.children, i) return end end
+end
+local function newWidget(kind)
+    local w = { kind = kind, visible = true, opacity = 1, text = "", font = nil }
+    local mt = {}
+    function mt:SetName(n) maybeFail() self.name = n end
+    function mt:SetVisible(v) maybeFail() self.visible = v end
+    function mt:SetOpacity(a) self.opacity = a end
+    function mt:SetTintColor(c) self.color = c end
+    function mt:SetMargin(x, y) self.x, self.y = x, y end
+    function mt:SetSize(a, b) self.w, self.h = a, b end
+    function mt:Reparent(parent) maybeFail() table.insert(parent.children, self) end
+    function mt:SetText(t) self.text = t end
+    function mt:SetFontFamily(f) self.font = f end
+    function mt:SetFontStyle(st) self.style = st end
+    function mt:SetFontSize(n) self.size = n end
+    function mt:SetLetterCase() end
+    -- Like the game: the size of the text as laid out on the previous frame, not of the one just set.
+    function mt:GetDesiredSize()
+        local laid = self.laid or ""
+        self.laid = self.text
+        return { X = #laid * (self.size or 16) * 0.5, Y = self.size or 16 }
+    end
+    return setmetatable(w, { __index = mt })
+end
+inkText = { new = function() maybeFail() return newWidget("text") end }
+inkRectangle = { new = function() maybeFail() return newWidget("rect") end }
+HDRColor = { new = function(t) return t end }
+CName = { new = function(s) return s end }
+textLetterCase = { UpperCase = 1 }
+Game.GetInkSystem = function()
+    return { GetLayer = function() return { GetVirtualWindow = function() return inkRoot end } end }
+end
+-- Text on the HUD layer that can be seen right now.
+local function hudText()
+    local out = {}
+    for _, w in ipairs(inkRoot.children) do
+        if w.kind == "text" and w.visible and w.opacity > 0.05 then out[#out + 1] = w.text end
+    end
+    return table.concat(out, " | ")
+end
+local function hudVisible()
+    local n = 0
+    for _, w in ipairs(inkRoot.children) do if w.visible and w.opacity > 0.05 then n = n + 1 end end
+    return n
+end
+
 if bare then
+    inkText, inkRectangle = nil, nil          -- no Codeware: the ImGui HUD must take over
     vehicle.IsPlayerDriver = nil
     vehicle.LockVehicleOnState = nil
     TweakDB.Update = nil
@@ -291,7 +342,8 @@ ImGui = setmetatable({
     IsItemHovered = function() return false end,
 }, { __index = function() return function() end end })
 ImGuiCond = { Always = 1, FirstUseEver = 4 }
-ImGuiCol = { PlotHistogram = 40 }
+ImGuiCol = setmetatable({}, { __index = function() return 1 end })
+ImGuiStyleVar = setmetatable({}, { __index = function() return 1 end })
 ImGuiWindowFlags = setmetatable({}, { __index = function() return 1 end })
 GetDisplayResolution = function() return 1920, 1080 end
 
@@ -327,7 +379,7 @@ end
 -- Scenarios ---------------------------------------------------------------------------------------------
 call("onOverlayOpen")
 frames(5)
-for _, l in ipairs({ "Vehicle Overhaul", "Mod enabled##enabled", "Litres per 100 km##car_per100", "Power##sport_power" }) do
+for _, l in ipairs({ "Night City Garage", "Mod enabled##enabled", "Litres per 100 km##car_per100", "Power##sport_power" }) do
     check(seenLabels[l], "settings window draws " .. l)
 end
 
@@ -371,6 +423,7 @@ if PROFILE == "full" then
     check(game.engineOn == false and game.locked == true, "empty tank cuts and locks the engine")
     local saw = false
     for _, w in ipairs(game.warnings) do if w:find("Out of fuel") then saw = true end end
+    if hudText():find("O U T   O F   F U E L", 1, true) then saw = true end
     check(saw, "out-of-fuel message shown")
 end
 
@@ -486,14 +539,76 @@ if PROFILE == "full" then
     frames(10)
 
     -- HUD is hidden in menus.
+    -- Native HUD: gauges while driving, gone in menus, a prompt at a station.
+    call("onOverlayClose")      -- (the settings window has been open so far: that shows a preview on foot)
+    frames(30)
+    local text = hudText()
+    check(text:find("F U E L", 1, true) ~= nil, "native HUD shows the fuel gauge: " .. text)
+    check(text:find("C O N D", 1, true) ~= nil, "native HUD shows the condition gauge")
+    check(text:find("REFUEL", 1, true) ~= nil and text:find("€$", 1, true) ~= nil, "station prompt with a price: " .. text)
+    -- Placement at 16:9 and 21:9: bottom right, fully on screen, scaled with the screen height.
+    local Model = package.loaded["modules/hudmodel"]
+    for _, res in ipairs({ { 1920, 1080 }, { 3440, 1440 }, { 2560, 1080 } }) do
+        local f = Model.Build(Model.Sample(), true, 1, res[1], res[2], "K")
+        local right = f.x + Model.PANEL_W * f.scale
+        local bottom = f.y + Model.PANEL_H * f.scale
+        check(f.x > res[1] * 0.6 and right < res[1] and bottom < res[2] and f.y > res[2] * 0.6,
+            ("HUD placed bottom right at %dx%d (x %.0f..%.0f, y %.0f..%.0f)"):format(res[1], res[2], f.x, right, f.y, bottom))
+        check(math.abs(f.scale - res[2] / 1080) < 1e-6, "HUD scales with the screen height")
+    end
+    for _, w in ipairs(inkRoot.children) do
+        if w.kind == "text" and w.font then
+            check(w.font:find("raj.inkfontfamily", 1, true) ~= nil, "HUD text uses Rajdhani")
+            break
+        end
+    end
     game.paused = true
     frames(30)
-    seenLabels["##VehicleOverhaulHud"] = nil
-    frames(2)
-    check(not seenLabels["##VehicleOverhaulHud"], "HUD hidden while paused")
+    check(hudVisible() == 0, ("HUD hidden while paused (%d widgets visible)"):format(hudVisible()))
     game.paused = false
     frames(30)
-    check(seenLabels["##VehicleOverhaulHud"], "HUD shown while driving")
+    check(hudVisible() > 20, "HUD back after the pause")
+    -- Right-aligned numbers end at the panel's right edge, also right after the text changed.
+    State.vehicles[key].fuel = 50
+    frames(60)
+    local Model = package.loaded["modules/hudmodel"]
+    for _, w in ipairs(inkRoot.children) do
+        if w.name == "ncg_fValue" and w.visible then
+            check(w.text == "100%", "full tank shows 100%: " .. w.text)
+        end
+    end
+    local edgeOk, seen = true, false
+    for _, w in ipairs(inkRoot.children) do
+        if w.name == "ncg_fValue" and w.visible then
+            seen = true
+            local right = w.x + #w.text * w.size * 0.5
+            local panelRight = 1920 - Model.ANCHORS[4].x * 1080 / 1080 - 8
+            if math.abs(right - panelRight) > 2 then edgeOk = false end
+            check(edgeOk, ("fuel value right edge %.1f, panel %.1f"):format(right, panelRight))
+        end
+    end
+    check(seen, "fuel value widget found")
+    -- LOW FUEL toast, once.
+    State.vehicles[key].fuel = 4
+    game.speed = 10
+    frames(20)
+    check(hudText():find("L O W   F U E L", 1, true) ~= nil, "LOW FUEL toast shown: " .. hudText())
+    State.vehicles[key].fuel = 40
+    frames(10)
+    -- On foot: the HUD fades away.
+    game.mounted = false
+    frames(30)
+    check(hudVisible() == 0, "HUD gone on foot")
+    -- Settings open while on foot: a live preview.
+    call("onOverlayOpen")
+    frames(30)
+    check(hudVisible() > 20, "HUD preview while the settings window is open")
+    call("onOverlayClose")
+    frames(30)
+    check(hudVisible() == 0, "preview gone when the settings close")
+    game.mounted = true
+    frames(10)
+    call("onOverlayOpen")
 end
 
 -- Turning the mod off restores every TweakDB value.
@@ -509,7 +624,21 @@ frames(90)
 
 call("onOverlayClose")
 frames(5)
+if PROFILE == "full" then
+    -- A save is loaded while the HUD is up: the old widgets are hidden and taken off.
+    game.speed = 10
+    frames(200)
+    check(hudVisible() > 20, "HUD up before the load")
+    local oldGetPlayer = Game.GetPlayer
+    Game.GetPlayer = function() return nil end
+    frames(5)
+    check(#inkRoot.children == 0, ("widgets removed when the session ends (%d left)"):format(#inkRoot.children))
+    Game.GetPlayer = oldGetPlayer
+    frames(200)
+    check(hudVisible() > 20, "HUD back after the load")
+end
 call("onShutdown")
+if PROFILE == "full" then check(#inkRoot.children == 0, "onShutdown removes every HUD widget") end
 check(io.open("config.json") ~= nil, "config.json written")
 check(io.open("vehicles.json") ~= nil, "vehicles.json written")
 

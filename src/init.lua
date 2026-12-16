@@ -1,7 +1,7 @@
--- Vehicle Overhaul :: entry point (the only file CET loads; everything else is in modules/)
+-- Night City Garage :: entry point (the only file CET loads; everything else is in modules/)
 -- Fuel, wear and per-class handling for the vehicle you drive, with a small HUD and a settings window.
 
-local VERSION = "0.1.0"
+local VERSION = "0.2.0"
 
 local ImGui = require("modules/gui")
 local Config = require("modules/config")
@@ -10,6 +10,8 @@ local V = require("modules/vehicle")
 local Stations = require("modules/stations")
 local Handling = require("modules/handling")
 local Hud = require("modules/hud")
+local HudModel = require("modules/hudmodel")
+local InkHud = require("modules/inkhud")
 local Settings = require("modules/settings")
 
 local MAX_DT = 0.5          -- a longer frame (loading, alt-tab) is not counted as driving
@@ -30,21 +32,31 @@ local stationTimer, scanTimer = 0, 0
 local nearest = nil         -- { name, dist, pos }
 local handlingRevision = -1 -- Config.revision the handling was last applied for
 local seenRevision, settleTimer = 0, 0
-local inMenu, menuTimer = false, 0
 local wasReady = false
 local wasEnabled = true
 local pending = nil         -- a button or hotkey request, run in the next update (never while drawing)
 
 local function LogOnce(where, err)
-    local msg = ("[VehicleOverhaul] %s: %s"):format(where, tostring(err))
+    local msg = ("[NightCityGarage] %s: %s"):format(where, tostring(err))
     if not errors[msg] then
         errors[msg] = true
         print(msg)
     end
 end
 
-local function Notify(text)
-    if Config.data.notifications then V.Notify(text) end
+local hudShowing = false   -- the dashboard HUD is on screen (toasts go there; otherwise the game's message)
+
+---A message to the player: a game-style toast on the dashboard HUD while it shows, else the game's
+---own on-screen warning text. kind: nil (good, cyan), "warn" (amber), "bad" (red).
+local function Notify(text, title, kind)
+    if not Config.data.notifications then return end
+    if hudShowing and title then
+        HudModel.Toast(title, text, kind)
+    elseif title then
+        V.Notify(title:sub(1, 1) .. title:sub(2):lower() .. ": " .. text)
+    else
+        V.Notify(text)
+    end
 end
 
 local function Tank(cls) return Config.Class(cls, "tank") end
@@ -126,15 +138,19 @@ local function Drive(veh, dt)
         local pct = st.fuel / tank * 100
         if st.fuel > 0 and pct <= Config.data.fuelLowWarn and not cur.warnedLow then
             cur.warnedLow = true
-            Notify(("Low fuel: %d%% left"):format(math.floor(pct + 0.5)))
+            -- On the HUD the gauge itself shows the LOW FUEL toast; without it the game's message does.
+            if not hudShowing then
+                Notify(("Low fuel: %d%% left"):format(math.floor(pct + 0.5)))
+                HudModel.MarkLowWarned()
+            end
         elseif pct > Config.data.fuelLowWarn + 2 then
             cur.warnedLow = false
         end
         if st.fuel <= 0 then
             if not cur.warnedEmpty then
                 cur.warnedEmpty = true
-                Notify(Config.data.roadside and "Out of fuel. Press the refuel key for roadside delivery."
-                    or "Out of fuel.")
+                Notify(Config.data.roadside and "Press the refuel key for roadside delivery." or "Find a gas station.",
+                    "OUT OF FUEL", "bad")
             end
             cur.emptyTimer = cur.emptyTimer - dt
             if not cur.stopped or cur.emptyTimer <= 0 then
@@ -177,7 +193,7 @@ local function Drive(veh, dt)
                 if math.random() < chance then
                     cur.stallLeft = 2 + math.random() * 2
                     V.Stall(cur.entityId)
-                    Notify("The engine stalled. Get it repaired.")
+                    Notify("Get it repaired at a gas station.", "ENGINE STALLED", "warn")
                 end
             end
         end
@@ -219,6 +235,15 @@ local function RepairQuote(st)
     return need, math.ceil(need * Config.data.repairPrice)
 end
 
+---Kilometres left at this vehicle's cruising consumption (with its wear), or nil when fuel is off.
+local function RangeKm(st)
+    if not Config.data.fuel then return nil end
+    local per100 = Config.Class(cur.cls, "per100") * Config.data.fuelRate
+    if Config.data.wear then per100 = per100 * (1 + Config.data.wearFuel / 100 * (1 - st.cond / 100)) end
+    if per100 <= 0 then return nil end
+    return st.fuel / per100 * 100
+end
+
 local function BuildStatus(st)
     local tank = Tank(cur.cls)
     local s = {
@@ -227,7 +252,7 @@ local function BuildStatus(st)
         condition = st.cond, perf = Perf(st.cond), km = st.km,
         nearest = nearest, atStation = AtStation(),
         station = AtStation() and nearest.name or nil,
-        fuelOn = Config.data.fuel, wearOn = Config.data.wear,
+        fuelOn = Config.data.fuel, wearOn = Config.data.wear, rangeKm = RangeKm(st),
         roadside = Config.data.fuel and Config.data.roadside and not AtStation(),
     }
     s.fuelNeed, s.fuelCost = FuelQuote(st)
@@ -238,32 +263,32 @@ end
 -- Paying -----------------------------------------------------------------------------------------------
 local function DoRefuel()
     if not cur or not Config.data.fuel then return end
-    if not AtStation() and not Config.data.roadside then Notify("No gas station here.") return end
+    if not AtStation() and not Config.data.roadside then Notify("No gas station here.", "NO STATION", "warn") return end
     local st = Cur()
     local need, cost, price = FuelQuote(st)
-    if need <= 0.05 then Notify("The tank is full.") return end
+    if need <= 0.05 then Notify("The tank is full.", "TANK FULL") return end
     local litres = need
     local money = V.Money()
     if cost > money then
         litres = price > 0 and math.floor(money / price * 10) / 10 or need     -- what the eddies cover
         cost = math.ceil(litres * price)
-        if litres <= 0 then Notify("Not enough eddies for fuel.") return end
+        if litres <= 0 then Notify("Not enough eddies for fuel.", "NO EDDIES", "bad") return end
     end
-    if cost > 0 and not V.Pay(cost) then Notify("Payment failed.") return end
+    if cost > 0 and not V.Pay(cost) then Notify("Payment failed.", "PAYMENT FAILED", "bad") return end
     st.fuel = math.min(Tank(cur.cls), st.fuel + litres)
     State.Touch()
     if not cur.tempId then State.WriteFacts(cur.key) end
-    Notify(("%s %.1f L for %d eddies"):format(AtStation() and "Refuelled" or "Delivered", litres, cost))
+    Notify(("%.1f L  |  €$ %d"):format(litres, cost), AtStation() and "REFUELLED" or "FUEL DELIVERED")
 end
 
 local function DoRepair()
     if not cur or not Config.data.wear then return end
-    if not AtStation() then Notify("Repairs are done at gas stations.") return end
+    if not AtStation() then Notify("Repairs are done at gas stations.", "NO STATION", "warn") return end
     local st = Cur()
     local need, cost = RepairQuote(st)
     if need <= 0.5 then return end
-    if cost > V.Money() then Notify(("A repair costs %d eddies."):format(cost)) return end
-    if cost > 0 and not V.Pay(cost) then Notify("Payment failed.") return end
+    if cost > V.Money() then Notify(("A repair costs €$ %d."):format(cost), "NOT ENOUGH EDDIES", "bad") return end
+    if cost > 0 and not V.Pay(cost) then Notify("Payment failed.", "PAYMENT FAILED", "bad") return end
     st.cond = 100
     State.Touch()
     if not cur.tempId then State.WriteFacts(cur.key) end
@@ -273,7 +298,7 @@ local function DoRepair()
         cur.lastHealth = V.HealthPct(veh)
     end
     if HandlingOn() then Handling.Apply(cur.key, cur.cls, cur.tempId and 1 or Perf(st.cond)) end
-    Notify(("Repaired for %d eddies"):format(cost))
+    Notify(("Back to 100%%  |  €$ %d"):format(cost), "REPAIRED")
 end
 
 local function Service()
@@ -282,7 +307,8 @@ local function Service()
     if status.fuelOn and status.fuelNeed > 0.05 and (status.atStation or status.roadside) then DoRefuel() did = true end
     if status.atStation and status.wearOn and status.repairNeed > 0.5 then DoRepair() did = true end
     if not did then
-        Notify(status.atStation and "Nothing to do here." or "No gas station here.")
+        Notify(status.atStation and "Tank full, nothing to repair." or "No gas station here.",
+            status.atStation and "ALL GOOD" or "NO STATION", (not status.atStation) and "warn" or nil)
     end
 end
 
@@ -294,7 +320,7 @@ local function RunPending()
     elseif job == "service" then Service()
     elseif job == "mark" then
         local s = Stations.MarkHere(V.PlayerPos())
-        if s then Notify(s.name .. " saved") end
+        if s then Notify(s.name, "STATION SAVED") end
         nearest = nil
     elseif job == "scan" then Stations.DebugScan()
     elseif type(job) == "table" and job.remove then
@@ -316,12 +342,6 @@ local function Update(dt)
         handlingRevision = -1      -- a new session: the garage may be different
         State.NewSession()
         V.ForgetOwned()
-    end
-
-    menuTimer = menuTimer + dt
-    if menuTimer >= 0.2 then
-        menuTimer = 0
-        inMenu = V.InMenu()
     end
 
     if pending then RunPending() end
@@ -381,7 +401,7 @@ local function Update(dt)
         scanTimer = 0
         local found = Stations.Scan()
         if found then
-            Notify(found.name .. " found")
+            Notify(found.name, "GAS STATION FOUND")
             nearest = nil
         end
     end
@@ -390,17 +410,71 @@ local function Update(dt)
     status = BuildStatus(st)
 end
 
+-- Dashboard HUD ----------------------------------------------------------------------------------------
+-- Built and drawn from onUpdate: the native widgets (inkhud.lua), or, when those cannot be used, the
+-- last frame is drawn with ImGui from onDraw (hud.lua).
+local hudFrame = nil        -- for the ImGui fallback
+local hudFallback = false   -- true once the native HUD failed
+local hudSession = false
+local hudReadyFor = 0
+
+local function KeyLabel()
+    local e = Config.ByKey("hudKey")
+    return e and e.options[Config.data.hudKey] or "KEY"
+end
+
+local function HudStep(dt)
+    if dt > MAX_DT then dt = MAX_DT end
+    local ready = V.PlayerReady()
+    if ready ~= hudSession then
+        hudSession = ready
+        InkHud.OnSession()          -- a loaded save has a new HUD: old widgets are taken off the old one
+        HudModel.Reset()
+        hudReadyFor = 0
+        hudFallback = false
+    end
+    local sw, sh = GetDisplayResolution()
+    sw, sh = tonumber(sw) or 1920, tonumber(sh) or 1080
+    local on = ready and Config.data.enabled and Config.data.hud
+    local s = status
+    if not s and on and overlayOpen then s = HudModel.Sample() end     -- live preview while the settings are open
+    local show = on and s ~= nil and not V.HudHidden(dt)
+    local frame = HudModel.Build(s, show, dt, sw, sh, KeyLabel())
+    hudShowing = show and status ~= nil and frame.alpha > 0.5
+
+    if not ready then hudFrame = nil return end
+    -- The HUD layer is only used once the world has been up for a moment: right at the end of a
+    -- load the game may still swap its HUD window.
+    hudReadyFor = hudReadyFor + dt
+    if hudReadyFor < 1.5 and not InkHud.State().root then hudFrame = nil return end
+    if not hudFallback then
+        if InkHud.Render(frame) then
+            hudFrame = nil
+            return
+        end
+        hudFallback = true
+        LogOnce("hud", "native HUD unavailable, using the ImGui HUD instead: " .. tostring(InkHud.Reason()))
+    end
+    hudFrame = frame
+end
+
 -- CET events -------------------------------------------------------------------------------------------
 registerForEvent("onInit", function()
     Config.Load()
     State.Load()
     Stations.Load()
-    print(("[VehicleOverhaul] %s loaded"):format(VERSION))
+    print(("[NightCityGarage] %s loaded"):format(VERSION))
 end)
 
 registerForEvent("onUpdate", function(dt)
     local ok, err = pcall(Update, dt)
     if not ok then LogOnce("update", err) end
+    ok, err = pcall(HudStep, dt)
+    if not ok then
+        LogOnce("hud", err)
+        pcall(InkHud.Render, { alpha = 0, count = 0, prims = {} })     -- never leave frozen gauges up
+        hudFrame = nil
+    end
     State.Tick(dt)
     Config.Tick()
     Stations.Save()
@@ -409,6 +483,7 @@ end)
 registerForEvent("onShutdown", function()
     pcall(Leave)
     pcall(Handling.Restore)
+    pcall(InkHud.Unload)
     if State.dirty then State.Save() end
     if Config.dirty then Config.Save() end
     Stations.Save()
@@ -427,12 +502,16 @@ local ctx = {
     removeStation = function(i) pending = { remove = i } end,
     stations = function() return Stations.List(V.PlayerPos()) end,
     lastScan = function() return Stations.lastScan end,
+    hudNote = function()
+        if hudFallback then return "The native HUD could not be set up (is Codeware installed?), so a simpler one is shown." end
+        return nil
+    end,
 }
 
 registerForEvent("onDraw", function()
     local ok, err = true, nil
-    if not inMenu then ok, err = ImGui.Protect(Hud.Draw, status) end
-    if not ok then LogOnce("hud", err) end
+    if hudFallback and hudFrame then ok, err = ImGui.Protect(Hud.Draw, hudFrame) end
+    if not ok then LogOnce("hud fallback", err) end
     if overlayOpen then
         ok, err = ImGui.Protect(Settings.Draw, ctx)
         if not ok then LogOnce("settings", err) end

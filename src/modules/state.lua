@@ -1,4 +1,4 @@
--- Vehicle Overhaul :: per-vehicle state
+-- Night City Garage :: per-vehicle state
 -- Fuel, condition and odometer for each vehicle the player has driven.
 --
 -- CET has no hook into the game's save files, so state is kept in two places:

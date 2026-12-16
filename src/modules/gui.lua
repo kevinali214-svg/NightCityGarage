@@ -1,4 +1,4 @@
--- Vehicle Overhaul :: guarded ImGui
+-- Night City Garage :: guarded ImGui
 -- Every module draws through this table instead of the global ImGui. Calls go straight through, but
 -- scopes that must be closed again (windows, children, IDs, colours, style vars, ...) are remembered,
 -- so a Lua error half way through drawing cannot leave ImGui unbalanced (which breaks the overlay).
